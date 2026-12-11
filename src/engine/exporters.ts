@@ -336,6 +336,17 @@ export function buildProductionCutSheetHtml(
   const rollMeters = (nesting.rollLengthCm / 100).toFixed(2);
   const rollYards = (nesting.rollLengthCm / 91.44).toFixed(2);
 
+  const linkedCatalogSummary = project.kits
+    .filter((k) => k.catalogDesign)
+    .map((k) => {
+      const ref = k.catalogDesign!;
+      const aiTag = ref.aiUrl
+        ? ` · Master .AI: <a href="${escXml(ref.aiUrl)}" target="_blank">${escXml(ref.aiUrl)}</a>`
+        : '';
+      return `<li><strong>${escXml(ref.sku)}</strong> (${escXml(ref.packTitle)} · ${escXml(ref.cut)}) — Kit: ${escXml(k.name)}${aiTag}</li>`;
+    })
+    .join('');
+
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -354,7 +365,9 @@ export function buildProductionCutSheetHtml(
   table { width: 100%; border-collapse: collapse; font-size: 12.5px; margin-bottom: 18px; }
   th, td { border: 1px solid #CBD5E1; padding: 6px 8px; text-align: left; }
   th { background: #F1F5F9; font-weight: 700; font-size: 11.5px; text-transform: uppercase; }
-  .notes { background: #FFFBEB; border: 1px solid #FDE68A; padding: 10px 12px; border-radius: 6px; font-size: 13px; }
+  .notes { background: #FFFBEB; border: 1px solid #FDE68A; padding: 10px 12px; border-radius: 6px; font-size: 13px; margin-bottom: 12px; }
+  .catalog-box { background: #EFF6FF; border: 1px solid #BFDBFE; padding: 10px 14px; border-radius: 6px; font-size: 12.5px; margin-bottom: 12px; }
+  .catalog-box ul { margin: 4px 0 0 18px; padding: 0; }
   @media print { body { margin: 12px; } .no-print { display: none; } }
 </style>
 </head>
@@ -375,6 +388,7 @@ export function buildProductionCutSheetHtml(
     <div class="card"><div class="k">Press Tolerances</div><div class="v">X:${project.tolerances.shrinkXPercent}% Y:${project.tolerances.shrinkYPercent}% · ${project.tolerances.mirrorFlip ? 'Mirror ON' : 'Normal'}</div></div>
   </div>
 
+  ${linkedCatalogSummary ? `<div class="catalog-box"><strong>Linked Catalog Designs:</strong><ul>${linkedCatalogSummary}</ul></div>` : ''}
   ${project.notes ? `<div class="notes"><strong>Production Notes:</strong> ${escXml(project.notes)}</div>` : ''}
 
   <h2>1. Size Breakdown & Finished Spec</h2>

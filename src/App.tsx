@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BookOpen,
   CheckCircle2,
   Copy,
   Download,
@@ -12,14 +13,24 @@ import {
   Upload,
   Users,
 } from 'lucide-react';
-import type { OrderProject, UnitSystem } from './types';
+import type { CatalogDesign, OrderProject, UnitSystem } from './types';
 import { createBlankOrder, createDemoOrder } from './data/defaults';
 import { computeRollNesting } from './engine/nestingEngine';
 import { exportProjectJson } from './engine/exporters';
+import {
+  applyCatalogDesignToKit,
+  buildOrderFromCatalogDesign,
+  buildOrderFromHandoff,
+  fetchLiveCatalog,
+  loadSavedCatalogBaseUrl,
+  mapCatalogCutToNeckStyle,
+  parseCatalogHandoffParams,
+} from './engine/catalogClient';
 import { PatternGradingView } from './components/PatternGradingView';
 import { ArtworkLetteringView } from './components/ArtworkLetteringView';
 import { RosterView } from './components/RosterView';
 import { NestingExportView } from './components/NestingExportView';
+import { CatalogBrowserModal } from './components/CatalogBrowserModal';
 
 type StudioTab = 'grading' | 'artwork' | 'roster' | 'nesting';
 
@@ -48,13 +59,28 @@ export function App() {
   const [previewPlayerId, setPreviewPlayerId] = useState<string>(
     () => orders[0]?.roster[2]?.id ?? orders[0]?.roster[0]?.id ?? ''
   );
+  const [activeKitId, setActiveKitId] = useState<string>(
+    () => orders[0]?.kits[0]?.id ?? ''
+  );
+  const [catalogBaseUrl, setCatalogBaseUrl] = useState<string>(() =>
+    loadSavedCatalogBaseUrl()
+  );
+  const [catalogOpen, setCatalogOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const toastTimer = useRef<number | null>(null);
+  const handoffProcessed = useRef(false);
 
   const activeOrder = useMemo(
     () => orders.find((o) => o.id === activeOrderId) ?? orders[0],
     [orders, activeOrderId]
   );
+
+  // Keep activeKitId valid whenever activeOrder changes
+  useEffect(() => {
+    if (!activeOrder.kits.some((k) => k.id === activeKitId)) {
+      setActiveKitId(activeOrder.kits[0]?.id ?? '');
+    }
+  }, [activeOrder, activeKitId]);
 
   // Persist orders safely to localStorage
   useEffect(() => {
@@ -66,8 +92,8 @@ export function App() {
   }, [orders]);
 
   // Re-register any custom uploaded jersey font in document.fonts
+  const { customFontName, customFontDataUrl } = activeOrder.typography;
   useEffect(() => {
-    const { customFontName, customFontDataUrl } = activeOrder.typography;
     if (!customFontName || !customFontDataUrl) return;
     let cancelled = false;
     const ff = new FontFace(customFontName, `url(${customFontDataUrl})`);
@@ -79,13 +105,76 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, [activeOrder.typography.customFontName, activeOrder.typography.customFontDataUrl]);
+  }, [customFontName, customFontDataUrl]);
 
   const notify = useCallback((msg: string) => {
     setToast(msg);
     if (toastTimer.current) window.clearTimeout(toastTimer.current);
-    toastTimer.current = window.setTimeout(() => setToast(null), 3600);
+    toastTimer.current = window.setTimeout(() => setToast(null), 4000);
   }, []);
+
+  // Handle 1-click "Open in Pattern App" handoff URL from sublimation-design-catalog
+  useEffect(() => {
+    if (handoffProcessed.current) return;
+    handoffProcessed.current = true;
+
+    const handoff = parseCatalogHandoffParams(window.location.search);
+    if (!handoff) return;
+
+    const baseUrl = loadSavedCatalogBaseUrl();
+    const newOrder = buildOrderFromHandoff(handoff, baseUrl, orders.length + 1);
+    const createdOrderId = newOrder.id;
+
+    setOrders((prev) => [newOrder, ...prev]);
+    setActiveOrderId(createdOrderId);
+    setActiveKitId(newOrder.kits[0]?.id ?? '');
+    setPreviewPlayerId(newOrder.roster[0]?.id ?? '');
+    setActiveTab('artwork');
+
+    const totalQty = newOrder.roster.reduce((sum, p) => sum + Math.max(1, p.qty || 1), 0);
+    notify(
+      `Imported catalog job: ${newOrder.teamName} (${handoff.skus.join(', ')} · ${totalQty} jerseys)`
+    );
+
+    // Strip query string so refreshing does not duplicate the imported order
+    try {
+      const cleanUrl = `${window.location.pathname}${window.location.hash}`;
+      window.history.replaceState({}, document.title, cleanUrl);
+    } catch {
+      // Ignore in restricted frames
+    }
+
+    // Enrich handed-off kit(s) asynchronously with live swatches, pack title & cut from /api/catalog
+    fetchLiveCatalog(baseUrl)
+      .then((catalog) => {
+        const bySku = new Map(catalog.designs.map((d) => [d.sku.toUpperCase(), d]));
+        setOrders((prevOrders) =>
+          prevOrders.map((ord) => {
+            if (ord.id !== createdOrderId) return ord;
+            let neckStyle = ord.neckStyle;
+            const enrichedKits = ord.kits.map((kit, idx) => {
+              const sku = kit.catalogDesign?.sku?.toUpperCase();
+              if (!sku) return kit;
+              const match = bySku.get(sku);
+              if (!match) return kit;
+              if (idx === 0 && !handoff.cut) {
+                neckStyle = mapCatalogCutToNeckStyle(match.cut);
+              }
+              return applyCatalogDesignToKit(kit, match, baseUrl, kit.catalogDesign?.aiUrl);
+            });
+            return {
+              ...ord,
+              neckStyle,
+              kits: enrichedKits,
+              updatedAt: new Date().toISOString(),
+            };
+          })
+        );
+      })
+      .catch(() => {
+        // Keep placeholder catalog reference card if live API is temporarily unreachable
+      });
+  }, [notify, orders.length]);
 
   const updateActiveOrder = useCallback(
     (updater: (prev: OrderProject) => OrderProject) => {
@@ -107,10 +196,49 @@ export function App() {
     [activeOrder.roster]
   );
 
+  const currentKit = useMemo(
+    () => activeOrder.kits.find((k) => k.id === activeKitId) ?? activeOrder.kits[0],
+    [activeOrder.kits, activeKitId]
+  );
+
+  const handleApplyCatalogDesignToActiveKit = useCallback(
+    (design: CatalogDesign, baseUrl: string) => {
+      const targetKitId = currentKit?.id ?? activeOrder.kits[0]?.id;
+      const mappedNeck = mapCatalogCutToNeckStyle(design.cut);
+
+      updateActiveOrder((prev) => ({
+        ...prev,
+        neckStyle: mappedNeck,
+        kits: prev.kits.map((k) =>
+          k.id === targetKitId ? applyCatalogDesignToKit(k, design, baseUrl) : k
+        ),
+      }));
+      setActiveTab('artwork');
+      notify(
+        `Applied ${design.sku} (${design.packTitleEn}) swatches & ${mappedNeck} cut to kit.`
+      );
+    },
+    [currentKit?.id, activeOrder.kits, updateActiveOrder, notify]
+  );
+
+  const handleCreateOrderFromCatalogDesign = useCallback(
+    (design: CatalogDesign, baseUrl: string) => {
+      const created = buildOrderFromCatalogDesign(design, baseUrl, orders.length + 1);
+      setOrders((prev) => [created, ...prev]);
+      setActiveOrderId(created.id);
+      setActiveKitId(created.kits[0]?.id ?? '');
+      setPreviewPlayerId(created.roster[0]?.id ?? '');
+      setActiveTab('artwork');
+      notify(`Created order from Catalog SKU ${design.sku} (${design.packTitleEn}).`);
+    },
+    [orders.length, notify]
+  );
+
   const handleNewOrder = () => {
     const created = createBlankOrder(orders.length + 1);
     setOrders((prev) => [created, ...prev]);
     setActiveOrderId(created.id);
+    setActiveKitId(created.kits[0]?.id ?? '');
     setPreviewPlayerId(created.roster[0]?.id ?? '');
     notify(`Created new team order "${created.teamName}".`);
   };
@@ -136,6 +264,7 @@ export function App() {
     const next = orders.filter((o) => o.id !== activeOrder.id);
     setOrders(next);
     setActiveOrderId(next[0].id);
+    setActiveKitId(next[0].kits[0]?.id ?? '');
     setPreviewPlayerId(next[0].roster[0]?.id ?? '');
     notify(`Deleted order "${activeOrder.teamName}".`);
   };
@@ -157,6 +286,7 @@ export function App() {
       };
       setOrders((prev) => [imported, ...prev]);
       setActiveOrderId(imported.id);
+      setActiveKitId(imported.kits[0]?.id ?? '');
       setPreviewPlayerId(imported.roster[0]?.id ?? '');
       notify(`Imported order "${imported.teamName}" (${imported.roster.length} players).`);
     } catch (err) {
@@ -166,6 +296,8 @@ export function App() {
 
   const handleInspectPlayerFromRoster = (playerId: string) => {
     setPreviewPlayerId(playerId);
+    const p = activeOrder.roster.find((r) => r.id === playerId);
+    if (p) setActiveKitId(p.kitVariantId);
     setActiveTab('artwork');
   };
 
@@ -186,6 +318,17 @@ export function App() {
           </div>
 
           <div className="topbar-controls">
+            {/* Pull from Sublimation Design Catalog */}
+            <button
+              type="button"
+              id="open-catalog-btn"
+              className="btn btn-sm btn-primary"
+              title="Browse & pull designs from Sublimation Design Catalog"
+              onClick={() => setCatalogOpen(true)}
+            >
+              <BookOpen size={13} /> Design Catalog
+            </button>
+
             {/* Order Switcher */}
             <div className="order-select-wrap">
               <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--ink-muted)' }}>
@@ -198,6 +341,7 @@ export function App() {
                 onChange={(e) => {
                   setActiveOrderId(e.target.value);
                   const found = orders.find((o) => o.id === e.target.value);
+                  setActiveKitId(found?.kits[0]?.id ?? '');
                   setPreviewPlayerId(found?.roster[0]?.id ?? '');
                 }}
               >
@@ -348,7 +492,10 @@ export function App() {
           project={activeOrder}
           unit={unit}
           previewPlayerId={previewPlayerId}
+          activeKitId={activeKitId}
+          onSelectActiveKitId={setActiveKitId}
           onSelectPreviewPlayer={setPreviewPlayerId}
+          onOpenCatalog={() => setCatalogOpen(true)}
           onChange={updateActiveOrder}
           onNotify={notify}
         />
@@ -374,6 +521,17 @@ export function App() {
           onNotify={notify}
         />
       )}
+
+      <CatalogBrowserModal
+        isOpen={catalogOpen}
+        catalogBaseUrl={catalogBaseUrl}
+        activeKitName={currentKit?.name || 'Active Kit'}
+        activeLinkedSku={currentKit?.catalogDesign?.sku}
+        onChangeCatalogBaseUrl={setCatalogBaseUrl}
+        onApplyToKit={handleApplyCatalogDesignToActiveKit}
+        onCreateOrderFromDesign={handleCreateOrderFromCatalogDesign}
+        onClose={() => setCatalogOpen(false)}
+      />
 
       {toast && (
         <div className="toast" role="status">

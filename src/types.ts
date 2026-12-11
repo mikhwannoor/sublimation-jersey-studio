@@ -158,6 +158,56 @@ export interface LetteringLayoutConfig {
   longNameFitMode: 'squeeze' | 'shrink';
 }
 
+export interface CatalogPack {
+  code: string;
+  titleEn: string;
+  titleBm: string;
+  category: string;
+  cut: string;
+  count: number;
+  order: number;
+}
+
+export interface CatalogDesign {
+  sku: string;
+  packCode: string;
+  packTitleEn: string;
+  packTitleBm: string;
+  category: string;
+  cut: string;
+  colors: string[];
+  swatches: string[];
+  thumb: string;
+  full: string;
+  width: number;
+  height: number;
+  hasVector: boolean;
+  hasMockup: boolean;
+  hasExtras: boolean;
+}
+
+export interface CatalogData {
+  generatedAt: string;
+  totalDesigns: number;
+  totalPacks: number;
+  packs: CatalogPack[];
+  designs: CatalogDesign[];
+}
+
+export interface KitCatalogDesignRef {
+  sku: string;
+  packCode: string;
+  packTitle: string;
+  category: string;
+  cut: string;
+  swatches: string[];
+  thumbUrl: string;
+  fullUrl: string;
+  catalogBaseUrl: string;
+  aiUrl?: string;
+  linkedAt: string;
+}
+
 export interface KitVariant {
   id: string;
   name: string;
@@ -169,6 +219,7 @@ export interface KitVariant {
     outerStrokeColor: string;
   };
   logos: LogoItem[];
+  catalogDesign?: KitCatalogDesignRef;
 }
 
 export interface RosterPlayer {

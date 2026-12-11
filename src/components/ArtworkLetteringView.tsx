@@ -1,14 +1,20 @@
 import React, { useMemo, useState } from 'react';
 import {
+  BookOpen,
   Download,
+  ExternalLink,
   FileImage,
+  Image as ImageIcon,
   ImagePlus,
   Palette,
   Plus,
+  RefreshCw,
   Sparkles,
   Trash2,
   Type,
+  Unlink,
   Upload,
+  X,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
@@ -41,13 +47,20 @@ import {
   buildSinglePlayerSheetSvg,
   getSizeBracketForSize,
 } from '../engine/panelSvgBuilder';
+import {
+  computeSmartPaletteFromSwatches,
+  fetchCatalogImageAsDataUrl,
+} from '../engine/catalogClient';
 import { downloadSinglePlayerSvg, exportSinglePlayerPng } from '../engine/exporters';
 
 interface Props {
   project: OrderProject;
   unit: UnitSystem;
   previewPlayerId: string;
+  activeKitId: string;
+  onSelectActiveKitId: (kitId: string) => void;
   onSelectPreviewPlayer: (id: string) => void;
+  onOpenCatalog: () => void;
   onChange: (updater: (prev: OrderProject) => OrderProject) => void;
   onNotify: (msg: string) => void;
 }
@@ -58,7 +71,10 @@ export const ArtworkLetteringView: React.FC<Props> = ({
   project,
   unit,
   previewPlayerId,
+  activeKitId,
+  onSelectActiveKitId,
   onSelectPreviewPlayer,
+  onOpenCatalog,
   onChange,
   onNotify,
 }) => {
@@ -67,6 +83,8 @@ export const ArtworkLetteringView: React.FC<Props> = ({
   const [viewMode, setViewMode] = useState<'sheet' | PieceId>('sheet');
   const [zoom, setZoom] = useState<number>(100);
   const [exportingPng, setExportingPng] = useState(false);
+  const [mappingCatalogImg, setMappingCatalogImg] = useState(false);
+  const [lightboxOpen, setLightboxOpen] = useState(false);
 
   const activePlayer: RosterPlayer = useMemo(() => {
     return (
@@ -88,15 +106,14 @@ export const ArtworkLetteringView: React.FC<Props> = ({
     );
   }, [project.kits, activePlayer.kitVariantId]);
 
-  const [editingKitId, setEditingKitId] = useState<string>(activeKit.id);
   const currentKit =
-    project.kits.find((k) => k.id === editingKitId) ?? activeKit;
+    project.kits.find((k) => k.id === activeKitId) ?? activeKit;
 
   // Keep editingKit synced when switching player
   const selectPlayer = (pid: string) => {
     onSelectPreviewPlayer(pid);
     const p = project.roster.find((r) => r.id === pid);
-    if (p) setEditingKitId(p.kitVariantId);
+    if (p) onSelectActiveKitId(p.kitVariantId);
   };
 
   const updateCurrentKit = (updater: (kit: KitVariant) => KitVariant) => {
@@ -264,8 +281,93 @@ export const ArtworkLetteringView: React.FC<Props> = ({
       logos: currentKit.logos.map((l) => ({ ...l, id: `${l.id}-${Date.now()}` })),
     };
     onChange((prev) => ({ ...prev, kits: [...prev.kits, newKit] }));
-    setEditingKitId(newKit.id);
+    onSelectActiveKitId(newKit.id);
     onNotify(`Created kit variant "${newKit.name}".`);
+  };
+
+  const handleReapplyCatalogSwatches = () => {
+    const ref = currentKit.catalogDesign;
+    if (!ref || ref.swatches.length === 0) return;
+    const pal = computeSmartPaletteFromSwatches(ref.swatches);
+    updateCurrentKit((kit) => {
+      const nextPanels = { ...kit.panels };
+      for (const pid of PIECE_ORDER) {
+        const prevPanel = kit.panels[pid];
+        nextPanels[pid] = {
+          ...prevPanel,
+          fillType:
+            prevPanel.fillType === 'image'
+              ? pid === 'front'
+                ? 'chevron'
+                : pid === 'back'
+                ? 'gradient'
+                : 'solid'
+              : prevPanel.fillType,
+          primaryColor:
+            pid === 'collar'
+              ? pal.accent
+              : pid === 'sleeveL' || pid === 'sleeveR'
+              ? pal.secondary
+              : pal.primary,
+          secondaryColor:
+            pid === 'sleeveL' || pid === 'sleeveR' ? pal.primary : pal.secondary,
+          accentColor: pal.accent,
+        };
+      }
+      return {
+        ...kit,
+        badgeColor: pal.primary,
+        panels: nextPanels,
+        typographyOverride: {
+          fillColor: pal.letteringFill,
+          innerStrokeColor: pal.letteringInner,
+          outerStrokeColor: pal.letteringOuter,
+        },
+      };
+    });
+    onNotify(`Re-applied ${ref.sku} swatches & contrast lettering to kit.`);
+  };
+
+  const handleMapCatalogMockupToPanels = async () => {
+    const ref = currentKit.catalogDesign;
+    if (!ref?.fullUrl) return;
+    setMappingCatalogImg(true);
+    try {
+      const dataUrl = await fetchCatalogImageAsDataUrl(ref.fullUrl);
+      updateCurrentKit((kit) => ({
+        ...kit,
+        panels: {
+          ...kit.panels,
+          front: {
+            ...kit.panels.front,
+            fillType: 'image',
+            imageDataUrl: dataUrl,
+            imageName: `${ref.sku}.webp`,
+            imageScale: 105,
+            imageOffsetX: 0,
+            imageOffsetY: 0,
+          },
+          back: {
+            ...kit.panels.back,
+            fillType: 'image',
+            imageDataUrl: dataUrl,
+            imageName: `${ref.sku}.webp`,
+            imageScale: 105,
+            imageOffsetX: 0,
+            imageOffsetY: 0,
+          },
+        },
+      }));
+      onNotify(`Mapped ${ref.sku} mockup texture onto Front & Back panels (embedded for 1:1 export).`);
+    } catch (err) {
+      onNotify(
+        `Could not embed mockup image (check CORS on catalog): ${
+          err instanceof Error ? err.message : 'Network error'
+        }`
+      );
+    } finally {
+      setMappingCatalogImg(false);
+    }
   };
 
   // Build live graded pieces for active player (using currently edited kit so edits preview immediately!)
@@ -327,16 +429,26 @@ export const ArtworkLetteringView: React.FC<Props> = ({
             <h2 className="section-title">
               <Sparkles size={14} /> Kit Variant
             </h2>
-            <button type="button" className="btn btn-sm" onClick={handleAddKitVariant}>
-              <Plus size={12} /> New Kit
-            </button>
+            <div style={{ display: 'flex', gap: 5 }}>
+              <button
+                type="button"
+                id="kit-pull-catalog-btn"
+                className="btn btn-sm btn-primary"
+                onClick={onOpenCatalog}
+              >
+                <BookOpen size={12} /> Pull Catalog
+              </button>
+              <button type="button" className="btn btn-sm" onClick={handleAddKitVariant}>
+                <Plus size={12} /> New Kit
+              </button>
+            </div>
           </div>
 
           <div style={{ display: 'flex', gap: 6 }}>
             <select
               className="select"
               value={currentKit.id}
-              onChange={(e) => setEditingKitId(e.target.value)}
+              onChange={(e) => onSelectActiveKitId(e.target.value)}
             >
               {project.kits.map((k) => (
                 <option key={k.id} value={k.id}>
@@ -358,7 +470,7 @@ export const ArtworkLetteringView: React.FC<Props> = ({
                       r.kitVariantId === currentKit.id ? { ...r, kitVariantId: fallbackId } : r
                     ),
                   }));
-                  setEditingKitId(fallbackId);
+                  onSelectActiveKitId(fallbackId);
                 }}
               >
                 <Trash2 size={14} />
@@ -375,6 +487,101 @@ export const ArtworkLetteringView: React.FC<Props> = ({
               onChange={(e) => updateCurrentKit((k) => ({ ...k, name: e.target.value }))}
             />
           </div>
+
+          {/* Linked Catalog Design Reference Card */}
+          {currentKit.catalogDesign && (
+            <div id="catalog-design-ref-card" className="catalog-ref-card">
+              <div className="catalog-ref-top">
+                <button
+                  type="button"
+                  className="catalog-ref-thumb"
+                  title="Click to inspect full-size catalog mockup"
+                  onClick={() => setLightboxOpen(true)}
+                >
+                  <img
+                    src={currentKit.catalogDesign.thumbUrl}
+                    alt={currentKit.catalogDesign.sku}
+                    crossOrigin="anonymous"
+                  />
+                </button>
+                <div className="catalog-ref-info">
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+                    <span className="catalog-sku-inline mono">{currentKit.catalogDesign.sku}</span>
+                    <span className="catalog-cut-tag">{currentKit.catalogDesign.cut}</span>
+                  </div>
+                  <div className="catalog-ref-pack">{currentKit.catalogDesign.packTitle}</div>
+                  {currentKit.catalogDesign.swatches.length > 0 && (
+                    <div className="swatch-row" style={{ marginTop: 4 }}>
+                      {currentKit.catalogDesign.swatches.slice(0, 3).map((hex, idx) => (
+                        <span
+                          key={`${hex}-${idx}`}
+                          className="swatch-pill mono"
+                          title={`Catalog Swatch ${idx + 1}: ${hex}`}
+                        >
+                          <span className="swatch-dot" style={{ background: hex }} />
+                          {hex}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="catalog-ref-actions">
+                {currentKit.catalogDesign.swatches.length > 0 && (
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={handleReapplyCatalogSwatches}
+                    title="Re-sync kit colors & contrast lettering from catalog swatches"
+                  >
+                    <RefreshCw size={11} /> Sync Colors
+                  </button>
+                )}
+                <button
+                  type="button"
+                  id="map-catalog-mockup-btn"
+                  className="btn btn-sm"
+                  disabled={mappingCatalogImg}
+                  onClick={handleMapCatalogMockupToPanels}
+                  title="Embed catalog WebP mockup onto Front & Back panels"
+                >
+                  <ImageIcon size={11} /> {mappingCatalogImg ? 'Mapping...' : 'Map to Panels'}
+                </button>
+                {currentKit.catalogDesign.aiUrl ? (
+                  <a
+                    className="btn btn-sm btn-teal"
+                    href={currentKit.catalogDesign.aiUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    title="Open master .AI print file on Google Drive"
+                  >
+                    <ExternalLink size={11} /> Open .AI
+                  </a>
+                ) : (
+                  <a
+                    className="btn btn-sm"
+                    href={`${currentKit.catalogDesign.catalogBaseUrl}/?sku=${encodeURIComponent(currentKit.catalogDesign.sku)}`}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    <ExternalLink size={11} /> Catalog
+                  </a>
+                )}
+                <button
+                  type="button"
+                  className="btn btn-danger-ghost"
+                  title="Unlink catalog reference"
+                  onClick={() => {
+                    updateCurrentKit((kit) => ({ ...kit, catalogDesign: undefined }));
+                    onNotify('Unlinked catalog design reference.');
+                  }}
+                >
+                  <Unlink size={12} />
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* Sub-Tab Switcher */}
           <div className="segmented full">
@@ -1374,6 +1581,42 @@ export const ArtworkLetteringView: React.FC<Props> = ({
           </div>
         </div>
       </main>
+
+      {lightboxOpen && currentKit.catalogDesign && (
+        <div className="modal-backdrop" onClick={() => setLightboxOpen(false)}>
+          <div
+            className="modal-card"
+            style={{ maxWidth: 680 }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="section-head">
+              <div>
+                <strong className="mono">{currentKit.catalogDesign.sku}</strong> —{' '}
+                {currentKit.catalogDesign.packTitle} ({currentKit.catalogDesign.cut})
+              </div>
+              <button
+                type="button"
+                className="btn btn-icon"
+                onClick={() => setLightboxOpen(false)}
+              >
+                <X size={15} />
+              </button>
+            </div>
+            <img
+              src={currentKit.catalogDesign.fullUrl}
+              alt={currentKit.catalogDesign.sku}
+              crossOrigin="anonymous"
+              style={{
+                width: '100%',
+                height: 'auto',
+                borderRadius: 8,
+                border: '1px solid var(--border)',
+                background: '#f8fafc',
+              }}
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 };
