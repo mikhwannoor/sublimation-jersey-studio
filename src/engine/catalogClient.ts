@@ -457,3 +457,62 @@ export function buildOrderFromCatalogDesign(
     updatedAt: new Date().toISOString(),
   };
 }
+
+const STAFF_PIN_SESSION_KEY = 'subligrade_catalog_staff_pin_v1';
+
+export function loadSavedStaffPin(): string {
+  try {
+    return window.sessionStorage.getItem(STAFF_PIN_SESSION_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function saveStaffPin(pin: string): void {
+  try {
+    if (pin.trim()) {
+      window.sessionStorage.setItem(STAFF_PIN_SESSION_KEY, pin.trim());
+    } else {
+      window.sessionStorage.removeItem(STAFF_PIN_SESSION_KEY);
+    }
+  } catch {
+    // Ignore sessionStorage restrictions
+  }
+}
+
+/**
+ * Fetch the master .AI binary for a catalog SKU via the catalog's PIN-protected
+ * CORS streaming proxy (GET /api/staff/ai-file?sku=...).
+ */
+export async function fetchStaffAiFileBuffer(
+  catalogBaseUrl: string,
+  sku: string,
+  staffPin: string
+): Promise<{ buffer: ArrayBuffer; fileName: string }> {
+  const cleanBase = normalizeBaseUrl(catalogBaseUrl);
+  const endpoint = `${cleanBase}/api/staff/ai-file?sku=${encodeURIComponent(sku.trim().toUpperCase())}`;
+
+  const resp = await fetch(endpoint, {
+    method: 'GET',
+    mode: 'cors',
+    headers: {
+      'x-staff-pin': staffPin.trim(),
+    },
+  });
+
+  if (!resp.ok) {
+    let errMsg = `HTTP ${resp.status}`;
+    try {
+      const json = (await resp.json()) as { error?: string };
+      if (json.error) errMsg = json.error;
+    } catch {
+      // Ignore non-JSON error body
+    }
+    throw new Error(errMsg);
+  }
+
+  const headerName = resp.headers.get('x-ai-filename');
+  const fileName = headerName || `${sku}.ai`;
+  const buffer = await resp.arrayBuffer();
+  return { buffer, fileName };
+}

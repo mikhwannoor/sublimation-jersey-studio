@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   Copy,
   Download,
+  FileCode2,
   FolderPlus,
   Layers,
   Palette,
@@ -13,7 +14,7 @@ import {
   Upload,
   Users,
 } from 'lucide-react';
-import type { CatalogDesign, OrderProject, UnitSystem } from './types';
+import type { CatalogDesign, OrderProject, PieceId, UnitSystem } from './types';
 import { createBlankOrder, createDemoOrder } from './data/defaults';
 import { computeRollNesting } from './engine/nestingEngine';
 import { exportProjectJson } from './engine/exporters';
@@ -31,6 +32,7 @@ import { ArtworkLetteringView } from './components/ArtworkLetteringView';
 import { RosterView } from './components/RosterView';
 import { NestingExportView } from './components/NestingExportView';
 import { CatalogBrowserModal } from './components/CatalogBrowserModal';
+import { AiExtractorModal } from './components/AiExtractorModal';
 
 type StudioTab = 'grading' | 'artwork' | 'roster' | 'nesting';
 
@@ -66,6 +68,7 @@ export function App() {
     loadSavedCatalogBaseUrl()
   );
   const [catalogOpen, setCatalogOpen] = useState(false);
+  const [aiExtractorOpen, setAiExtractorOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const toastTimer = useRef<number | null>(null);
   const handoffProcessed = useRef(false);
@@ -234,6 +237,44 @@ export function App() {
     [orders.length, notify]
   );
 
+  const handleApplyExtractedAiPanels = useCallback(
+    (
+      extracted: Partial<Record<PieceId, { dataUrl: string; widthPx: number; heightPx: number }>>,
+      sourceFileName: string
+    ) => {
+      const targetKitId = currentKit?.id ?? activeOrder.kits[0]?.id;
+      const appliedPieces = Object.keys(extracted) as PieceId[];
+      if (appliedPieces.length === 0) return;
+
+      updateActiveOrder((prev) => ({
+        ...prev,
+        kits: prev.kits.map((kit) => {
+          if (kit.id !== targetKitId) return kit;
+          const nextPanels = { ...kit.panels };
+          for (const pid of appliedPieces) {
+            const item = extracted[pid];
+            if (!item) continue;
+            nextPanels[pid] = {
+              ...nextPanels[pid],
+              fillType: 'image',
+              imageDataUrl: item.dataUrl,
+              imageName: `${sourceFileName} (${pid})`,
+              imageScale: 100,
+              imageOffsetX: 0,
+              imageOffsetY: 0,
+            };
+          }
+          return { ...kit, panels: nextPanels };
+        }),
+      }));
+      setActiveTab('artwork');
+      notify(
+        `Applied ${appliedPieces.length} clean print panels from ${sourceFileName} to kit!`
+      );
+    },
+    [currentKit?.id, activeOrder.kits, updateActiveOrder, notify]
+  );
+
   const handleNewOrder = () => {
     const created = createBlankOrder(orders.length + 1);
     setOrders((prev) => [created, ...prev]);
@@ -327,6 +368,15 @@ export function App() {
               onClick={() => setCatalogOpen(true)}
             >
               <BookOpen size={13} /> Design Catalog
+            </button>
+            <button
+              type="button"
+              id="open-ai-extractor-btn"
+              className="btn btn-sm btn-teal"
+              title="Extract clean print panels from an Illustrator .AI or .PDF file with layer removal"
+              onClick={() => setAiExtractorOpen(true)}
+            >
+              <FileCode2 size={13} /> .AI Panels
             </button>
 
             {/* Order Switcher */}
@@ -496,6 +546,7 @@ export function App() {
           onSelectActiveKitId={setActiveKitId}
           onSelectPreviewPlayer={setPreviewPlayerId}
           onOpenCatalog={() => setCatalogOpen(true)}
+          onOpenAiExtractor={() => setAiExtractorOpen(true)}
           onChange={updateActiveOrder}
           onNotify={notify}
         />
@@ -531,6 +582,15 @@ export function App() {
         onApplyToKit={handleApplyCatalogDesignToActiveKit}
         onCreateOrderFromDesign={handleCreateOrderFromCatalogDesign}
         onClose={() => setCatalogOpen(false)}
+      />
+
+      <AiExtractorModal
+        isOpen={aiExtractorOpen}
+        catalogBaseUrl={catalogBaseUrl}
+        linkedSku={currentKit?.catalogDesign?.sku}
+        activeKitName={currentKit?.name || 'Active Kit'}
+        onApplyExtractedPanels={handleApplyExtractedAiPanels}
+        onClose={() => setAiExtractorOpen(false)}
       />
 
       {toast && (

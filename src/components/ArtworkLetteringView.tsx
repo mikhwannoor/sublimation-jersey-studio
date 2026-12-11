@@ -3,6 +3,7 @@ import {
   BookOpen,
   Download,
   ExternalLink,
+  FileCode2,
   FileImage,
   Image as ImageIcon,
   ImagePlus,
@@ -61,6 +62,7 @@ interface Props {
   onSelectActiveKitId: (kitId: string) => void;
   onSelectPreviewPlayer: (id: string) => void;
   onOpenCatalog: () => void;
+  onOpenAiExtractor: () => void;
   onChange: (updater: (prev: OrderProject) => OrderProject) => void;
   onNotify: (msg: string) => void;
 }
@@ -75,6 +77,7 @@ export const ArtworkLetteringView: React.FC<Props> = ({
   onSelectActiveKitId,
   onSelectPreviewPlayer,
   onOpenCatalog,
+  onOpenAiExtractor,
   onChange,
   onNotify,
 }) => {
@@ -429,17 +432,26 @@ export const ArtworkLetteringView: React.FC<Props> = ({
             <h2 className="section-title">
               <Sparkles size={14} /> Kit Variant
             </h2>
-            <div style={{ display: 'flex', gap: 5 }}>
+            <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                id="kit-extract-ai-btn"
+                className="btn btn-sm btn-teal"
+                title="Extract clean Front/Back/Sleeve print panels from an Illustrator .AI or .PDF file"
+                onClick={onOpenAiExtractor}
+              >
+                <FileCode2 size={12} /> .AI Panels
+              </button>
               <button
                 type="button"
                 id="kit-pull-catalog-btn"
                 className="btn btn-sm btn-primary"
                 onClick={onOpenCatalog}
               >
-                <BookOpen size={12} /> Pull Catalog
+                <BookOpen size={12} /> Catalog
               </button>
-              <button type="button" className="btn btn-sm" onClick={handleAddKitVariant}>
-                <Plus size={12} /> New Kit
+              <button type="button" className="btn btn-sm" onClick={handleAddKitVariant} title="Add new kit variant">
+                <Plus size={12} />
               </button>
             </div>
           </div>
@@ -528,6 +540,15 @@ export const ArtworkLetteringView: React.FC<Props> = ({
               </div>
 
               <div className="catalog-ref-actions">
+                <button
+                  type="button"
+                  id="ref-extract-ai-btn"
+                  className="btn btn-sm btn-primary"
+                  onClick={onOpenAiExtractor}
+                  title="Load master .AI print file, strip logos/names/cutlines, and extract clean print panels"
+                >
+                  <FileCode2 size={11} /> Extract .AI Print Panels
+                </button>
                 {currentKit.catalogDesign.swatches.length > 0 && (
                   <button
                     type="button"
@@ -544,9 +565,9 @@ export const ArtworkLetteringView: React.FC<Props> = ({
                   className="btn btn-sm"
                   disabled={mappingCatalogImg}
                   onClick={handleMapCatalogMockupToPanels}
-                  title="Embed catalog WebP mockup onto Front & Back panels"
+                  title="Quick preview: map mockup WebP onto Front & Back panels"
                 >
-                  <ImageIcon size={11} /> {mappingCatalogImg ? 'Mapping...' : 'Map to Panels'}
+                  <ImageIcon size={11} /> {mappingCatalogImg ? 'Mapping...' : 'Mockup Fill'}
                 </button>
                 {currentKit.catalogDesign.aiUrl ? (
                   <a
@@ -556,7 +577,7 @@ export const ArtworkLetteringView: React.FC<Props> = ({
                     rel="noreferrer"
                     title="Open master .AI print file on Google Drive"
                   >
-                    <ExternalLink size={11} /> Open .AI
+                    <ExternalLink size={11} /> Drive .AI
                   </a>
                 ) : (
                   <a
